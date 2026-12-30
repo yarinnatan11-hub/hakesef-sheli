@@ -159,6 +159,7 @@ section[data-v].on.swL{animation:swL .22s ease-out}section[data-v].on.swR{animat
 /* transactions */
 .search{display:flex;align-items:center;gap:8px;background:var(--soft);border-radius:12px;padding:0 12px}
 .search .i{color:var(--mut)}
+.qx{width:40px;height:44px;margin-inline-end:-10px;flex:none;border:0;background:none;display:grid;place-items:center;cursor:pointer}.qx .i{width:17px;height:17px}
 .search input{background:transparent;min-height:44px;padding:0}
 .day{font-size:13.5px;color:var(--mut);padding:18px 0 4px;display:flex;justify-content:space-between}
 .tx{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;border:0;background:none;padding:8px 0;min-height:56px;cursor:pointer;text-align:start;border-radius:10px}
@@ -345,7 +346,8 @@ body:not([data-tab=cashflow]) .top:before{width:300px;height:300px;left:-70px;to
     <div class="stack">
       <div class="card">
         <div class="ch"><h3>תנועות</h3><span class="note" id="txN"></span></div>
-        <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="cfQ" placeholder="חיפוש לפי תיאור או קטגוריה" aria-label="חיפוש"></div>
+        <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="cfQ" autocomplete="off" enterkeyhint="search" placeholder="שם, קטגוריה או סכום" aria-label="חיפוש תנועות לפי שם, קטגוריה או סכום"><button class="qx" id="cfQx" type="button" aria-label="ניקוי החיפוש" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+        <div class="seg" id="cfScope" role="group" aria-label="איפה לחפש" hidden style="margin-top:8px"><button type="button" data-all="0"></button><button type="button" data-all="1"></button></div>
         <div id="txList"></div>
       </div>
       <button class="btn ghost full" type="button" data-salary><svg class="i" aria-hidden="true"><use href="#i-calendar-days"/></svg>פתיחת חודש חדש</button>
@@ -562,7 +564,15 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 const curC=()=>cycles[cycles.length-1];
 const selC=()=>cycles.find(c=>c.id===cyc)||curC();
 const INVRE=/^השקע/;const isInv=r=>r.type!=='הכנסה'&&INVRE.test((r.cat||'').trim());
-function sums(c,qs){let inc=0,exp=0,inv=0;const cats={},rows=(c?c.rows:[]).filter(r=>!qs||((r.desc||'')+' '+(r.cat||'')).includes(qs));
+/* search: text in the description or category, or an amount: 50 | 49.9 | 50-100 | מעל 100 | עד 50 */
+function matcher(q){const n=q.replace(/[₪\s\u200e\u200f]|ש״ח|ש"ח|שח/g,'').replace(/,(?=\d{3}(\D|$))/g,'').replace(/[–−]/g,'-'),N='(\\d+(?:\\.\\d*)?|\\.\\d+)';let m,f=null;
+  if(m=n.match(new RegExp('^'+N+'-'+N+'$'))){const x=Math.min(+m[1],+m[2]),y=Math.max(+m[1],+m[2]);f=v=>v>=x&&v<=y}
+  else if(m=n.match(new RegExp('^(?:>|מעל|מ-)'+N+'-?$')))f=v=>v>=+m[1];
+  else if(m=n.match(new RegExp('^(?:<|עד|מתחתל?-?)'+N+'$')))f=v=>v<=+m[1];
+  else if(m=n.match(new RegExp('^'+N+'-?$')))f=/\.\d/.test(m[1])?v=>v.toFixed(2).startsWith((+m[1]>=1||m[1][0]==='0'?'':'0')+m[1]):v=>Math.abs(v-parseFloat(m[1]))<1;
+  return r=>((r.desc||'')+' '+(r.cat||'')).includes(q)||!!f&&f(r.amt)}
+let qAll=false;
+function sums(c,qs){let inc=0,exp=0,inv=0;const cats={},rows=(c?c.rows:[]).filter(qs?matcher(qs):()=>true);
   for(const r of rows){if(r.type==='הכנסה')inc+=r.amt;else if(isInv(r))inv+=r.amt;else{exp+=r.amt;cats[r.cat||'ללא']=(cats[r.cat||'ללא']||0)+r.amt}}
   return{rows,inc,exp,inv,cats,close:(c?c.opening:0)+inc-exp-inv}}
 function buildColors(){const tot={};for(const c of cycles)for(const r of c.rows)if(r.type==='הוצאה')tot[r.cat||'ללא']=(tot[r.cat||'ללא']||0)+r.amt;
@@ -604,7 +614,9 @@ function txIcon(r){const inc=r.type==='הכנסה';return icoBox(iconOf(r)||(inc
 function renderCf(){buildColors();
   const c=selC();renderChips();$('salCard').hidden=!salaryDue();
   if(!c){$('txList').innerHTML='<div class="empty">'+svgI('calendar-days')+'אין עדיין חודשים. לחצי על "פתיחת חודש חדש" כדי להתחיל.</div>';$('cmp').innerHTML='';return}
-  const qs=$('cfQ').value.trim(),{rows}=sums(c,qs),all=sums(c);
+  const qs=$('cfQ').value.trim(),all=sums(c),here=sums(c,qs).rows,every=qs?cycles.flatMap(x=>sums(x,qs).rows):here,rows=qs&&qAll?every:here;
+  const cOf=new Map();if(qs&&qAll)for(const x of cycles)for(const r of x.rows)cOf.set(r,x.id);
+  $('cfQx').hidden=!qs;$('cfScope').hidden=!qs;for(const x of $('cfScope').children){const on=(x.dataset.all==='1')===qAll;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on);x.textContent=x.dataset.all==='1'?`כל החודשים (${every.length})`:`${c.label} (${here.length})`}
   const isCur=c===curC();$('closeL').textContent=isCur?'יתרה נוכחית בעו״ש':'יתרה בסוף '+c.label;
   const k=$('kClose');k.innerHTML=money(all.close);k.className='num bal'+(all.close<0?' neg':'');
   $('kInc').innerHTML=money(all.inc,'₪',false);$('kExp').innerHTML=money(all.exp,'₪',false);$('ivBox').hidden=!all.inv;$('kInvC').innerHTML=money(all.inv,'₪',false);$('openV').textContent=ils(c.opening);
@@ -624,15 +636,15 @@ function renderCf(){buildColors();
   $('cmp').innerHTML=st.map(({c:x,s})=>`<button type="button" class="${x===c?'on':''}" data-c="${esc(x.id)}" aria-label="${esc(x.label)}: הכנסות ${ils0(s.inc)}, הוצאות ${ils0(s.exp)}"><span class="bars"><i class="bi" style="height:${(s.inc/mx*100).toFixed(1)}%"></i><i class="be" style="height:${(s.exp/mx*100).toFixed(1)}%"></i></span><span>${MONTHS[+x.id.slice(5,7)-1].slice(0,3)}</span></button>`).join('');
   {const w=$('cmp'),o=w.querySelector('.on');if(o)w.scrollLeft=o.offsetLeft-w.clientWidth/2;const df=all.inc-all.exp;$('cmpN').innerHTML=`ב${esc(c.label)} ${df>=0?'נכנסו':'יצאו'} <b class="num ${df>=0?'pos':'neg'}">${ils0(Math.abs(df))}</b> יותר ממה ש${df>=0?'יצא':'נכנס'}`}
   // transactions grouped by day
-  $('txN').textContent=rows.length+' תנועות';
+  $('txN').textContent=rows.length===1?'תנועה אחת':rows.length+' תנועות';
   const ix=new Map(rows.map((r,i)=>[r,i])),sorted=rows.slice().sort((a,b)=>a.d<b.d?1:a.d>b.d?-1:ix.get(b)-ix.get(a)),groups=[];
   for(const r of sorted){const g=groups[groups.length-1];if(g&&g.d===r.d)g.rows.push(r);else groups.push({d:r.d,rows:[r]})}
-  let budget=showAll||qs?1e9:25,cut=false;const vis=[];for(const g of groups){if(budget<=0){cut=true;break}const take=g.rows.slice(0,budget);budget-=take.length;if(take.length<g.rows.length)cut=true;vis.push({d:g.d,rows:take,n:g.rows.length,all:g.rows})}
+  let budget=showAll?1e9:qs?100:25,cut=false;const vis=[];for(const g of groups){if(budget<=0){cut=true;break}const take=g.rows.slice(0,budget);budget-=take.length;if(take.length<g.rows.length)cut=true;vis.push({d:g.d,rows:take,n:g.rows.length,all:g.rows})}
   const td0=today(),y0=iso(new Date(Date.now()-864e5));
   $('txList').innerHTML=vis.map(g=>{const d=fromIso(g.d),net=g.all.reduce((a,r)=>a+(r.type==='הכנסה'?r.amt:-r.amt),0);
     const dl=g.d===td0?'היום':g.d===y0?'אתמול':`יום ${DAYS[d.getDay()]}, ${fd(g.d)}`;
     return `<div class="day"><span>${dl}</span>${g.n>1?`<span class="num">${sg(net)}${ils0(net)}</span>`:''}</div>`+g.rows.map(r=>{const inc=r.type==='הכנסה';
-      return `<button class="tx" data-r="${esc(r.id)}">${txIcon(r)}<span><span class="t1">${esc(r.desc||r.cat||'—')}</span><span class="t2">${esc(r.cat||'')}${inc?' · הכנסה':''}</span></span><span class="amt num ${inc?'pos':isInv(r)?'':'neg'}">${inc?'+':''}${ils(r.amt)}</span></button>`}).join('')}).join('')+(cut?`<button class="btn ghost showall" id="showAll" type="button">הצגת כל ${rows.length} התנועות</button>`:'')||`<div class="empty">${svgI(qs?'search':'receipt')}${qs?'לא נמצאו תנועות':'אין תנועות בחודש הזה עדיין. לחצי על + כדי להוסיף.'}</div>`;
+      return `<button class="tx" data-r="${esc(r.id)}" data-c="${esc(cOf.get(r)||c.id)}">${txIcon(r)}<span><span class="t1">${esc(r.desc||r.cat||'—')}</span><span class="t2">${esc(r.cat||'')}${inc?' · הכנסה':''}</span></span><span class="amt num ${inc?'pos':isInv(r)?'':'neg'}">${inc?'+':''}${ils(r.amt)}</span></button>`}).join('')}).join('')+(cut?`<button class="btn ghost showall" id="showAll" type="button">הצגת כל ${rows.length} התנועות</button>`:'')||`<div class="empty">${svgI(qs?'search':'receipt')}${qs?(!qAll&&every.length?`לא נמצאו תנועות ב${esc(c.label)}, אבל יש ${every.length} בחודשים אחרים`:'לא נמצאו תנועות. אפשר לחפש גם טווח, למשל 50-100'):'אין תנועות בחודש הזה עדיין. לחצי על + כדי להוסיף.'}</div>`;
 }
 
 
@@ -887,11 +899,11 @@ $('qcAcc').addEventListener('click',e=>{const x=e.target.closest('button[data-a]
 $('iDesc').addEventListener('input',renderAcc);
 function openAdd(){edit=null;$('iAmt').value='';$('iDesc').value='';$('iCat').value='';$('iDate').value=today();setKind('הוצאה');
   const c=selC();$('fCfT').textContent='תנועה חדשה';$('fCfNote').textContent=c?'תתווסף ל'+c.label:'';$('bCfDel').hidden=true;resetDel($('bCfDel'));say($('mCf'),'');openSheet('ovCf','iAmt')}
-function openEdit(id){const c=selC(),r=c&&c.rows.find(x=>x.id===id);if(!r)return;
+function openEdit(id,cid){const c=cycles.find(x=>x.id===cid)||selC(),r=c&&c.rows.find(x=>x.id===id);if(!r)return;
   edit={cycle:c.id,row:id};$('iAmt').value=r.amt;$('iDesc').value=r.desc||'';$('iCat').value=r.cat||'';$('iDate').value=r.d;setKind(r.type);
   $('fCfT').textContent='עריכת תנועה';$('fCfNote').textContent='בחודש '+c.label;$('bCfDel').hidden=false;resetDel($('bCfDel'));say($('mCf'),'');openSheet('ovCf','iAmt')}
 function resetDel(b){b.dataset.arm='';b.textContent='מחיקה'}
-$('txList').addEventListener('click',e=>{if(e.target.id==='showAll'){showAll=true;renderCf();return}const b=e.target.closest('.tx[data-r]');if(b)openEdit(b.dataset.r)});
+$('txList').addEventListener('click',e=>{if(e.target.id==='showAll'){showAll=true;renderCf();return}const b=e.target.closest('.tx[data-r]');if(b)openEdit(b.dataset.r,b.dataset.c)});
 $('fCf').addEventListener('submit',ev=>{ev.preventDefault();
   if(!db){say($('mCf'),'אין חיבור לנתונים.','neg');return}
   const amt=parseFloat($('iAmt').value);if(!(amt>0)){say($('mCf'),'צריך להזין סכום.','neg');return}
@@ -910,7 +922,9 @@ $('bCfDel').onclick=()=>{const b=$('bCfDel');if(!edit)return;
 const pick=id=>{cyc=id;showAll=false;$('cfQ').value='';renderCf()};
 $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b)pick(b.dataset.c)});
 $('cmp').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b){pick(b.dataset.c);scrollTo({top:0,behavior:'smooth'})}});
-$('cfQ').addEventListener('input',renderCf);
+$('cfQ').addEventListener('input',()=>{showAll=false;renderCf()});
+$('cfQx').addEventListener('mousedown',e=>e.preventDefault());$('cfQx').addEventListener('click',()=>{$('cfQ').value='';showAll=false;renderCf()});
+$('cfScope').addEventListener('click',e=>{const x=e.target.closest('[data-all]');if(x){qAll=x.dataset.all==='1';showAll=false;renderCf()}});
 $('openEdit').onclick=()=>{const c=selC();if(!c)return;$('openIn').value=c.opening;$('openBox').hidden=false;$('openIn').focus()};
 $('openCancel').onclick=()=>$('openBox').hidden=true;
 $('openSave').onclick=()=>{const v=parseFloat($('openIn').value),c=selC();if(isNaN(v)||!c)return;
